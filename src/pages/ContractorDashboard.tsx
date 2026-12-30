@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ClipboardPlus, MapPin, ShieldAlert } from 'lucide-react';
+import { ClipboardPlus, CloudOff, MapPin, RefreshCw, ShieldAlert, Wifi } from 'lucide-react';
 import { useAuth } from '../features/auth/AuthContext';
 import { supabase } from '../lib/supabase';
 import { FALLBACK_UGANDA_DISTRICTS } from '../lib/ugandaDistricts';
@@ -13,12 +13,45 @@ import {
   type UrgencyLevel,
 } from '../types/database';
 
+const OFFLINE_QUEUE_KEY = 'iboy_care_offline_beneficiaries';
+
+interface QueuedBeneficiary {
+  localId: string;
+  queuedAt: string;
+  payload: {
+    registered_by: string;
+    full_name: string;
+    category: SupportCategory;
+    district_code: string;
+    sub_county_parish: string;
+    household_size: number;
+    children_count: number;
+    disability_details: string | null;
+    assistive_device_needed: string | null;
+    urgency_level: UrgencyLevel;
+    guardian_contact: string | null;
+    notes: string | null;
+  };
+}
+
+function loadOfflineQueue(): QueuedBeneficiary[] {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    return raw ? (JSON.parse(raw) as QueuedBeneficiary[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function ContractorDashboard() {
   const { profile } = useAuth();
   const [districts, setDistricts] = useState<UgandaDistrict[]>(FALLBACK_UGANDA_DISTRICTS);
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [offlineQueue, setOfflineQueue] = useState<QueuedBeneficiary[]>(loadOfflineQueue);
+  const [syncingQueue, setSyncingQueue] = useState(false);
 
   // Registration form
   const [fullName, setFullName] = useState('');
@@ -45,9 +78,56 @@ export function ContractorDashboard() {
     setLoading(false);
   }, []);
 
+  const saveOfflineQueue = (next: QueuedBeneficiary[]) => {
+    setOfflineQueue(next);
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(next));
+  };
+
+  const syncOfflineQueue = useCallback(async () => {
+    const current = loadOfflineQueue();
+    if (current.length === 0 || !navigator.onLine) return;
+    setSyncingQueue(true);
+    const remaining: QueuedBeneficiary[] = [];
+    let syncedCount = 0;
+
+    for (const item of current) {
+      const { error } = await supabase.from('beneficiaries').insert(item.payload);
+      if (error) {
+        remaining.push(item);
+      } else {
+        syncedCount += 1;
+      }
+    }
+
+    saveOfflineQueue(remaining);
+    setSyncingQueue(false);
+    if (syncedCount > 0) {
+      setFeedback(`Synced ${syncedCount} offline beneficiary record(s) to Supabase.`);
+      await loadData();
+    }
+  }, [loadData]);
+
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncOfflineQueue();
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    if (navigator.onLine && offlineQueue.length > 0) {
+      syncOfflineQueue();
+    }
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncOfflineQueue, offlineQueue.length]);
 
   if (!profile) return null;
 
@@ -62,24 +142,51 @@ export function ContractorDashboard() {
       setFeedback('Your Field Contractor account must be verified by Admin before registering beneficiaries.');
       return;
     }
+
+    const payload = {
+      registered_by: profile.id,
+      full_name: fullName.trim(),
+      category,
+      district_code: districtCode,
+      sub_county_parish: subCountyParish.trim(),
+      household_size: householdSize,
+      children_count: childrenCount,
+      disability_details: disabilityDetails.trim() || null,
+      assistive_device_needed: assistiveDeviceNeeded.trim() || null,
+      urgency_level: urgencyLevel,
+      guardian_contact: guardianContact.trim() || null,
+      notes: notes.trim() || null,
+    };
+
+    if (!navigator.onLine) {
+      const next = [
+        ...offlineQueue,
+        { localId: `offline-${Date.now()}`, queuedAt: new Date().toISOString(), payload },
+      ];
+      saveOfflineQueue(next);
+      setFeedback('Saved offline! Will auto-sync when internet connection returns.');
+      setFullName('');
+      setDisabilityDetails('');
+      setAssistiveDeviceNeeded('');
+      setGuardianContact('');
+      setNotes('');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const { error } = await supabase.from('beneficiaries').insert({
-        registered_by: profile.id,
-        full_name: fullName.trim(),
-        category,
-        district_code: districtCode,
-        sub_county_parish: subCountyParish.trim(),
-        household_size: householdSize,
-        children_count: childrenCount,
-        disability_details: disabilityDetails.trim() || null,
-        assistive_device_needed: assistiveDeviceNeeded.trim() || null,
-        urgency_level: urgencyLevel,
-        guardian_contact: guardianContact.trim() || null,
-        notes: notes.trim() || null,
-      });
+      const { error } = await supabase.from('beneficiaries').insert(payload);
       if (error) {
-        setFeedback(error.message);
+        if (error.message.toLowerCase().includes('fetch') || error.message.toLowerCase().includes('network')) {
+          const next = [
+            ...offlineQueue,
+            { localId: `offline-${Date.now()}`, queuedAt: new Date().toISOString(), payload },
+          ];
+          saveOfflineQueue(next);
+          setFeedback('Network unreachable — saved to offline queue for auto-sync.');
+        } else {
+          setFeedback(error.message);
+        }
       } else {
         setFeedback('Beneficiary registered successfully.');
         setFullName('');
@@ -116,8 +223,42 @@ export function ContractorDashboard() {
             {profile.organization_name ? ` • ${profile.organization_name}` : ''}
           </p>
         </div>
-        <VerificationBadge status={profile.verification_status} />
+        <div className="flex items-center gap-2 flex-wrap">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border ${
+              isOnline
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-amber-50 text-amber-800 border-amber-200'
+            }`}
+          >
+            {isOnline ? <Wifi className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
+            {isOnline ? 'Online' : 'Offline Mode'}
+          </span>
+          <VerificationBadge status={profile.verification_status} />
+        </div>
       </div>
+
+      {offlineQueue.length > 0 && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+          <div>
+            <p className="font-semibold">
+              {offlineQueue.length} beneficiary record(s) queued offline
+            </p>
+            <p className="text-[11px] text-amber-800">
+              Saved locally on this device and ready to sync when connected.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!isOnline || syncingQueue}
+            onClick={syncOfflineQueue}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 text-white px-3 py-1.5 font-semibold hover:bg-amber-800 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingQueue ? 'animate-spin' : ''}`} />
+            {syncingQueue ? 'Syncing...' : 'Sync Queue Now'}
+          </button>
+        </div>
+      )}
 
       {!isVerified && (
         <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-3 text-xs text-amber-900">

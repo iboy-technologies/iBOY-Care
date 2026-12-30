@@ -3,15 +3,19 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   Accessibility,
   Baby,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   CreditCard,
   HandHeart,
   HeartHandshake,
   Mail,
   MapPin,
+  Printer,
   Send,
+  Share2,
   Sparkles,
   Users,
   Utensils,
@@ -20,20 +24,45 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { FALLBACK_UGANDA_DISTRICTS } from '../lib/ugandaDistricts';
 import { FoodSecurityBadge } from '../components/StatusBadge';
 import { ScrollytellingSection } from '../components/ScrollytellingSection';
+import { UgandaReliefMap } from '../components/UgandaReliefMap';
 import {
   DONATION_CAUSE_LABELS,
   SUPPORT_CATEGORY_LABELS,
   type ContactCategory,
   type DonationCause,
+  type FinancialDonation,
   type ImpactStory,
   type SupportCategory,
   type UgandaDistrict,
 } from '../types/database';
 
+interface ImpactReceipt {
+  id: string;
+  donorName: string;
+  donorEmail: string | null;
+  amountUsd: number;
+  cause: DonationCause;
+  districtCode: string | null;
+  reference: string;
+  completedAt: string;
+  emailSent?: boolean;
+}
+
 function StoryCard({ story, districtName }: { story: ImpactStory; districtName: string }) {
   const [slide, setSlide] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [copied, setCopied] = useState(false);
   const photos = story.photo_urls || [];
+
+  const shareUrl = `${window.location.origin}${window.location.pathname}#stories`;
+  const shareText = `${story.title} (${districtName}) — Support iBOY Care Uganda: ${shareUrl}`;
+
+  const copyShare = () => {
+    navigator.clipboard?.writeText(shareUrl).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    });
+  };
 
   useEffect(() => {
     if (photos.length <= 1 || paused) return;
@@ -124,6 +153,37 @@ function StoryCard({ story, districtName }: { story: ImpactStory; districtName: 
             className="w-full rounded-xl max-h-52 bg-black mt-2"
           />
         )}
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1 text-slate-400">
+            <Share2 className="w-3 h-3" /> Share
+          </span>
+          <div className="flex items-center gap-2">
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium hover:bg-emerald-100"
+            >
+              WhatsApp
+            </a>
+            <a
+              href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium hover:bg-slate-200"
+            >
+              X
+            </a>
+            <button
+              type="button"
+              onClick={copyShare}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium hover:bg-slate-200"
+            >
+              {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+              {copied ? 'Copied' : 'Link'}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -135,8 +195,11 @@ export function LandingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [districts, setDistricts] = useState<UgandaDistrict[]>(FALLBACK_UGANDA_DISTRICTS);
   const [stories, setStories] = useState<ImpactStory[]>([]);
+  const [completedDonations, setCompletedDonations] = useState<FinancialDonation[]>([]);
   const [regionFilter, setRegionFilter] = useState<'All' | 'Northern' | 'Eastern' | 'Central' | 'Western'>('All');
+  const [selectedDistrictCode, setSelectedDistrictCode] = useState<string | null>(null);
   const [storyFilter, setStoryFilter] = useState<'all' | SupportCategory | 'community'>('all');
+  const [receipt, setReceipt] = useState<ImpactReceipt | null>(null);
 
   // PayPal Donation state
   const [amountUsd, setAmountUsd] = useState<number>(25);
@@ -194,9 +257,16 @@ export function LandingPage() {
     Promise.all([
       supabase.from('uganda_districts').select('*').eq('is_active', true).order('name'),
       supabase.from('impact_stories').select('*').eq('is_published', true).order('created_at', { ascending: false }),
-    ]).then(([dRes, sRes]) => {
+      supabase
+        .from('financial_donations')
+        .select('*')
+        .eq('status', 'completed')
+        .order('completed_at', { ascending: false })
+        .limit(50),
+    ]).then(([dRes, sRes, donRes]) => {
       if (dRes.data && dRes.data.length > 0) setDistricts(dRes.data as UgandaDistrict[]);
       if (sRes.data) setStories(sRes.data as ImpactStory[]);
+      if (donRes.data) setCompletedDonations(donRes.data as FinancialDonation[]);
     });
   }, []);
 
@@ -229,6 +299,9 @@ export function LandingPage() {
               type: 'success',
               text: `Thank you! Your contribution was verified (Ref: ${data.reference}). Every shilling reaches communities in need.`,
             });
+            if (data.receipt) {
+              setReceipt({ ...data.receipt, emailSent: Boolean(data.emailSent) });
+            }
           }
           setSearchParams({});
         });
@@ -323,11 +396,17 @@ export function LandingPage() {
     document.getElementById('donate')?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const totalRaisedUsd = completedDonations.reduce((sum, d) => sum + Number(d.amount_usd || 0), 0);
+  const foodPacksEquivalent = Math.floor(totalRaisedUsd / 25);
+
   const filteredDistricts =
     regionFilter === 'All' ? districts : districts.filter((d) => d.region === regionFilter);
 
-  const filteredStories =
-    storyFilter === 'all' ? stories : stories.filter((s) => s.category === storyFilter);
+  const filteredStories = stories.filter((s) => {
+    const matchesCat = storyFilter === 'all' || s.category === storyFilter;
+    const matchesDist = !selectedDistrictCode || s.district_code === selectedDistrictCode;
+    return matchesCat && matchesDist;
+  });
 
   return (
     <div className="space-y-12">
@@ -424,6 +503,30 @@ export function LandingPage() {
         </div>
       </section>
 
+      {/* Live Impact & Transparency Counter */}
+      <section className="grid gap-3 grid-cols-2 md:grid-cols-4">
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
+          <p className="text-[11px] font-medium text-slate-500">Verified Funds Raised</p>
+          <p className="text-2xl font-extrabold text-brand-700 mt-0.5">\${totalRaisedUsd.toLocaleString()}</p>
+          <p className="text-[11px] text-slate-400">{completedDonations.length} PayPal contributions</p>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
+          <p className="text-[11px] font-medium text-slate-500">Food Packs Equivalent</p>
+          <p className="text-2xl font-extrabold text-accent-700 mt-0.5">{foodPacksEquivalent}+</p>
+          <p className="text-[11px] text-slate-400">\$25 per household food pack</p>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
+          <p className="text-[11px] font-medium text-slate-500">Uganda Districts</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-0.5">{districts.length}</p>
+          <p className="text-[11px] text-slate-400">Active relief corridors</p>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
+          <p className="text-[11px] font-medium text-slate-500">Published Field Stories</p>
+          <p className="text-2xl font-extrabold text-slate-900 mt-0.5">{stories.length}</p>
+          <p className="text-[11px] text-slate-400">Verified community updates</p>
+        </div>
+      </section>
+
       {/* 3 Core Pillars */}
       <section id="pillars" className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-2.5 shadow-sm">
@@ -492,6 +595,48 @@ export function LandingPage() {
           >
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{donationNotice.text}</span>
+          </div>
+        )}
+
+        {receipt && (
+          <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-50/70 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">
+                  Official iBOY Care Impact Receipt
+                </p>
+                <p className="text-lg font-bold text-slate-900">
+                  \${Number(receipt.amountUsd).toFixed(2)} USD — {DONATION_CAUSE_LABELS[receipt.cause]}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print / Save PDF
+              </button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3 text-xs text-slate-700">
+              <div>
+                <span className="text-slate-500 block">Supporter</span>
+                <span className="font-semibold">{receipt.donorName}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">PayPal Reference</span>
+                <span className="font-mono font-semibold">{receipt.reference}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">District</span>
+                <span className="font-semibold">{districtName(receipt.districtCode)}</span>
+              </div>
+            </div>
+            {receipt.emailSent && receipt.donorEmail && (
+              <p className="text-[11px] text-emerald-700">
+                A copy of this receipt has been emailed to {receipt.donorEmail}.
+              </p>
+            )}
           </div>
         )}
 
@@ -602,6 +747,24 @@ export function LandingPage() {
             </button>
           </div>
         </form>
+
+        {completedDonations.length > 0 && (
+          <div className="pt-4 border-t border-slate-100 space-y-2.5">
+            <p className="text-xs font-semibold text-slate-700">Recent Verified Supporters</p>
+            <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+              {completedDonations.slice(0, 6).map((d) => (
+                <div key={d.id} className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 text-xs space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 truncate">{d.donor_name}</span>
+                    <span className="font-bold text-brand-700">\${Number(d.amount_usd).toFixed(0)}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500">{DONATION_CAUSE_LABELS[d.cause]}</p>
+                  {d.message && <p className="text-[11px] text-slate-600 italic truncate">“{d.message}”</p>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Impact Stories */}
@@ -675,6 +838,18 @@ export function LandingPage() {
             ))}
           </div>
         </div>
+
+        <UgandaReliefMap
+          districts={districts}
+          selectedCode={selectedDistrictCode}
+          onSelectDistrict={(d) =>
+            setSelectedDistrictCode((prev) => (prev === d.code ? null : d.code))
+          }
+          onFundDistrict={(code) => {
+            setDonationDistrict(code);
+            document.getElementById('donate')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+        />
 
         <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
           {filteredDistricts.map((d) => (

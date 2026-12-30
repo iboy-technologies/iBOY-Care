@@ -163,18 +163,77 @@ Deno.serve(async (req) => {
       const captureId = captureJson.purchase_units?.[0]?.payments?.captures?.[0]?.id || orderId;
       const now = new Date().toISOString();
 
-      await supabase
+      const { data: updatedDonation } = await supabase
         .from('financial_donations')
         .update({
           status: 'completed',
           payment_reference: String(captureId),
           completed_at: now,
         })
-        .eq('id', donationId);
+        .eq('id', donationId)
+        .select('*')
+        .single();
 
-      return new Response(JSON.stringify({ verified: true, reference: captureId }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      // Optional email receipt via Resend when RESEND_API_KEY is configured
+      const resendKey = Deno.env.get('RESEND_API_KEY');
+      const resendFrom = Deno.env.get('RESEND_FROM_EMAIL') || 'iBOY Care <onboarding@resend.dev>';
+      let emailSent = false;
+      if (resendKey && updatedDonation?.donor_email) {
+        try {
+          const emailRes = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${resendKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from: resendFrom,
+              to: [updatedDonation.donor_email],
+              subject: `Thank you for your $${Number(updatedDonation.amount_usd).toFixed(2)} gift to iBOY Care Uganda`,
+              html: `
+                <div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+                  <h2 style="color:#047857;margin-top:0;">iBOY Care — Official Impact Receipt</h2>
+                  <p>Dear ${updatedDonation.donor_name || 'Supporter'},</p>
+                  <p>Thank you for standing with vulnerable children, hunger-stricken families, and persons with disabilities in Uganda.</p>
+                  <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">
+                    <tr><td style="padding:6px 0;color:#64748b;">Amount</td><td style="font-weight:bold;">$${Number(updatedDonation.amount_usd).toFixed(2)} USD</td></tr>
+                    <tr><td style="padding:6px 0;color:#64748b;">Cause</td><td>${String(updatedDonation.cause || 'general_relief').replace('_', ' ')}</td></tr>
+                    <tr><td style="padding:6px 0;color:#64748b;">PayPal Reference</td><td style="font-family:monospace;">${captureId}</td></tr>
+                    <tr><td style="padding:6px 0;color:#64748b;">Date</td><td>${new Date(now).toUTCString()}</td></tr>
+                  </table>
+                  <p style="font-size:12px;color:#64748b;">iBOY Care Uganda • https://iboytechnologies.me/iBOY-Care/</p>
+                </div>
+              `,
+            }),
+          });
+          emailSent = emailRes.ok;
+        } catch {
+          emailSent = false;
+        }
+      }
+
+      return new Response(
+        JSON.stringify({
+          verified: true,
+          reference: captureId,
+          emailSent,
+          receipt: updatedDonation
+            ? {
+                id: updatedDonation.id,
+                donorName: updatedDonation.donor_name,
+                donorEmail: updatedDonation.donor_email,
+                amountUsd: updatedDonation.amount_usd,
+                cause: updatedDonation.cause,
+                districtCode: updatedDonation.district_code,
+                reference: captureId,
+                completedAt: now,
+              }
+            : null,
+        }),
+        {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      );
     }
 
     return new Response(JSON.stringify({ error: 'Invalid action' }), {
