@@ -19,6 +19,7 @@ import {
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { FALLBACK_UGANDA_DISTRICTS } from '../lib/ugandaDistricts';
 import { FoodSecurityBadge } from '../components/StatusBadge';
+import { ScrollytellingSection } from '../components/ScrollytellingSection';
 import {
   DONATION_CAUSE_LABELS,
   SUPPORT_CATEGORY_LABELS,
@@ -158,7 +159,7 @@ export function LandingPage() {
   const [sendingMsg, setSendingMsg] = useState(false);
   const [contactNotice, setContactNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [scrollProgress, setScrollProgress] = useState(0);
-  const [activeSection, setActiveSection] = useState<'hero' | 'pillars' | 'donate' | 'stories' | 'districts' | 'contact'>('hero');
+  const [activeSection, setActiveSection] = useState<'hero' | 'pillars' | 'scrollytelling' | 'donate' | 'stories' | 'districts' | 'contact'>('hero');
 
   useEffect(() => {
     const onScroll = () => {
@@ -166,9 +167,10 @@ export function LandingPage() {
       const pct = docHeight > 0 ? Math.min(100, Math.max(0, (window.scrollY / docHeight) * 100)) : 0;
       setScrollProgress(pct);
 
-      const ids: Array<'hero' | 'pillars' | 'donate' | 'stories' | 'districts' | 'contact'> = [
+      const ids: Array<'hero' | 'pillars' | 'scrollytelling' | 'donate' | 'stories' | 'districts' | 'contact'> = [
         'hero',
         'pillars',
+        'scrollytelling',
         'donate',
         'stories',
         'districts',
@@ -314,6 +316,13 @@ export function LandingPage() {
     }
   };
 
+  const handleSelectDonation = (selectedCause: DonationCause, selectedAmount: number, selectedDistrict: string) => {
+    setCause(selectedCause);
+    setAmountUsd(selectedAmount);
+    setDonationDistrict(selectedDistrict);
+    document.getElementById('donate')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   const filteredDistricts =
     regionFilter === 'All' ? districts : districts.filter((d) => d.region === regionFilter);
 
@@ -330,6 +339,7 @@ export function LandingPage() {
               [
                 { id: 'hero', label: 'Mission' },
                 { id: 'pillars', label: 'Pillars' },
+                { id: 'scrollytelling', label: 'Journey' },
                 { id: 'donate', label: 'Donate' },
                 { id: 'stories', label: 'Stories' },
                 { id: 'districts', label: 'Districts' },
@@ -451,6 +461,8 @@ export function LandingPage() {
       </section>
 
       {/* Donations Hub */}
+      <ScrollytellingSection onSelectDonation={handleSelectDonation} />
+
       <section id="donate" className="rounded-3xl bg-white border border-slate-200 p-6 md:p-8 shadow-sm space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1 max-w-xl">
