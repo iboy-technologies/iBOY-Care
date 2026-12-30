@@ -46,31 +46,29 @@ function StoryCard({ story, districtName }: { story: ImpactStory; districtName: 
     <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col shadow-sm">
       {photos.length > 0 && (
         <div
-          className="relative h-52 bg-slate-100 overflow-hidden"
+          className="relative h-56 bg-slate-900 overflow-hidden"
           onMouseEnter={() => setPaused(true)}
           onMouseLeave={() => setPaused(false)}
           onTouchStart={() => setPaused(true)}
           onTouchEnd={() => setPaused(false)}
         >
-          <div
-            className="flex h-full transition-transform duration-700 ease-in-out"
-            style={{ transform: `translateX(-${slide * 100}%)` }}
-          >
-            {photos.map((url, idx) => (
-              <img
-                key={`${url}-${idx}`}
-                src={url}
-                alt={`${story.title} (${idx + 1})`}
-                className="w-full h-full object-cover shrink-0"
-              />
-            ))}
-          </div>
+          {photos.map((url, idx) => (
+            <img
+              key={`${url}-${idx}`}
+              src={url}
+              alt={`${story.title} (${idx + 1})`}
+              className={`absolute inset-0 w-full h-full object-cover transition-all duration-1000 ease-in-out ${
+                idx === slide ? 'opacity-100 scale-100' : 'opacity-0 scale-105 pointer-events-none'
+              }`}
+            />
+          ))}
+          <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/50 to-transparent pointer-events-none" />
           {photos.length > 1 && (
             <>
               <button
                 type="button"
                 onClick={() => setSlide((s) => (s - 1 + photos.length) % photos.length)}
-                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70 transition"
+                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/75 transition z-10"
                 aria-label="Previous photo"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -78,20 +76,20 @@ function StoryCard({ story, districtName }: { story: ImpactStory; districtName: 
               <button
                 type="button"
                 onClick={() => setSlide((s) => (s + 1) % photos.length)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70 transition"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/75 transition z-10"
                 aria-label="Next photo"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
-              <div className="absolute bottom-2 inset-x-0 flex justify-center gap-1.5">
+              <div className="absolute bottom-2.5 inset-x-0 flex justify-center gap-1.5 z-10">
                 {photos.map((_, idx) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => setSlide(idx)}
                     aria-label={`Slide ${idx + 1}`}
-                    className={`h-1.5 rounded-full transition-all ${
-                      idx === slide ? 'w-5 bg-white' : 'w-1.5 bg-white/60'
+                    className={`h-1.5 rounded-full transition-all duration-500 ${
+                      idx === slide ? 'w-6 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/80'
                     }`}
                   />
                 ))}
@@ -117,7 +115,13 @@ function StoryCard({ story, districtName }: { story: ImpactStory; districtName: 
         <p className="text-xs text-slate-600 leading-relaxed flex-1">{story.story_text}</p>
         <p className="text-[11px] text-slate-500 pt-1">Featured: {story.beneficiary_display_name}</p>
         {story.video_url && (
-          <video controls src={story.video_url} className="w-full rounded-xl max-h-48 bg-black mt-2" />
+          <video
+            controls
+            playsInline
+            preload="metadata"
+            src={story.video_url}
+            className="w-full rounded-xl max-h-52 bg-black mt-2"
+          />
         )}
       </div>
     </div>
@@ -153,6 +157,34 @@ export function LandingPage() {
   const [contactBody, setContactBody] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
   const [contactNotice, setContactNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [activeSection, setActiveSection] = useState<'hero' | 'pillars' | 'donate' | 'stories' | 'districts' | 'contact'>('hero');
+
+  useEffect(() => {
+    const onScroll = () => {
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const pct = docHeight > 0 ? Math.min(100, Math.max(0, (window.scrollY / docHeight) * 100)) : 0;
+      setScrollProgress(pct);
+
+      const ids: Array<'hero' | 'pillars' | 'donate' | 'stories' | 'districts' | 'contact'> = [
+        'hero',
+        'pillars',
+        'donate',
+        'stories',
+        'districts',
+        'contact',
+      ];
+      for (const id of [...ids].reverse()) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= 160) {
+          setActiveSection(id);
+          break;
+        }
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -290,8 +322,61 @@ export function LandingPage() {
 
   return (
     <div className="space-y-12">
+      {/* Scroll-Driven Navigation Strip */}
+      <div className="sticky top-16 z-20 -mx-4 px-4 py-2 bg-white/85 backdrop-blur border-b border-slate-200/80 shadow-sm">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {(
+              [
+                { id: 'hero', label: 'Mission' },
+                { id: 'pillars', label: 'Pillars' },
+                { id: 'donate', label: 'Donate' },
+                { id: 'stories', label: 'Stories' },
+                { id: 'districts', label: 'Districts' },
+                { id: 'contact', label: 'Message' },
+              ] as const
+            ).map((sec) => (
+              <a
+                key={sec.id}
+                href={`#${sec.id}`}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-all ${
+                  activeSection === sec.id
+                    ? 'bg-brand-700 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {sec.label}
+              </a>
+            ))}
+          </div>
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <svg width="24" height="24" viewBox="0 0 24 24" className="text-brand-700">
+              <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.5" />
+              <circle
+                cx="12"
+                cy="12"
+                r="9"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeDasharray="56.5"
+                strokeDashoffset={56.5 - (56.5 * scrollProgress) / 100}
+                strokeLinecap="round"
+                transform="rotate(-90 12 12)"
+              />
+            </svg>
+            <span className="text-[11px] font-semibold text-slate-600 w-8 text-right">
+              {Math.round(scrollProgress)}%
+            </span>
+          </div>
+        </div>
+      </div>
+
       {/* Hero */}
-      <section className="rounded-3xl bg-gradient-to-br from-brand-800 via-brand-700 to-emerald-700 text-white p-6 md:p-12 shadow-lg">
+      <section
+        id="hero"
+        className="rounded-3xl bg-gradient-to-br from-brand-900 via-brand-800 to-accent-700 text-white p-6 md:p-12 shadow-lg animate-fade-up"
+      >
         <div className="max-w-3xl space-y-4">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
             <Sparkles className="w-3.5 h-3.5" />
@@ -330,7 +415,7 @@ export function LandingPage() {
       </section>
 
       {/* 3 Core Pillars */}
-      <section className="grid gap-4 md:grid-cols-3">
+      <section id="pillars" className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-2.5 shadow-sm">
           <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
             <Utensils className="w-5 h-5" />
@@ -550,7 +635,7 @@ export function LandingPage() {
       </section>
 
       {/* Uganda District Coverage */}
-      <section className="space-y-4">
+      <section id="districts" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold text-slate-900 inline-flex items-center gap-2">

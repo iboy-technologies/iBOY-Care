@@ -14,8 +14,8 @@ export default defineConfig({
         short_name: 'iBOY Care',
         description:
           'Supporting vulnerable children, hunger-stricken communities, and persons with disabilities across Uganda.',
-        theme_color: '#0f766e',
-        background_color: '#f8fafc',
+        theme_color: '#047857',
+        background_color: '#faf9f5',
         display: 'standalone',
         start_url: '/iBOY-Care/',
         icons: [

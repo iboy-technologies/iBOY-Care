@@ -40,7 +40,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 pb-20 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-page-texture pb-20 md:pb-0">
       {!isSupabaseConfigured && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 text-center">
           Supabase is not configured yet. Add <code className="font-mono">VITE_SUPABASE_URL</code> and{' '}

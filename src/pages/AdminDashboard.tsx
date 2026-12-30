@@ -84,6 +84,15 @@ export function AdminDashboard() {
   const [partnerLogo, setPartnerLogo] = useState('');
   const [partnerWeb, setPartnerWeb] = useState('');
 
+  // District form
+  const [distCode, setDistCode] = useState('');
+  const [distName, setDistName] = useState('');
+  const [distRegion, setDistRegion] = useState<'Central' | 'Eastern' | 'Northern' | 'Western'>('Northern');
+  const [distSubRegion, setDistSubRegion] = useState('');
+  const [distStatus, setDistStatus] = useState<FoodSecurityStatus>('stressed');
+  const [distNotes, setDistNotes] = useState('');
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     const [donRes, msgRes, stRes, tmRes, ptRes, distRes, profRes, benRes] = await Promise.all([
@@ -300,6 +309,63 @@ export function AdminDashboard() {
     if (!error) {
       setDistricts((prev) => prev.map((d) => (d.code === code ? { ...d, food_security_status } : d)));
     }
+  };
+
+  const toggleDistrictActive = async (d: UgandaDistrict) => {
+    const { error } = await supabase
+      .from('uganda_districts')
+      .update({ is_active: !d.is_active })
+      .eq('code', d.code);
+    if (!error) {
+      setDistricts((prev) => prev.map((x) => (x.code === d.code ? { ...x, is_active: !d.is_active } : x)));
+    }
+  };
+
+  const handleCreateDistrict = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    const cleanCode = distCode.trim().toUpperCase().startsWith('UG-')
+      ? distCode.trim().toUpperCase()
+      : `UG-${distCode.trim().toUpperCase()}`;
+    const { error } = await supabase.from('uganda_districts').insert({
+      code: cleanCode,
+      name: distName.trim(),
+      region: distRegion,
+      sub_region: distSubRegion.trim(),
+      food_security_status: distStatus,
+      is_active: true,
+      notes: distNotes.trim() || null,
+    });
+    if (error) {
+      setFeedback(error.message);
+    } else {
+      setDistCode('');
+      setDistName('');
+      setDistSubRegion('');
+      setDistNotes('');
+      setFeedback(`Added district ${distName.trim()}.`);
+      await loadData();
+    }
+  };
+
+  const toggleTeamActive = async (m: TeamMember) => {
+    await supabase.from('team_members').update({ is_active: !m.is_active }).eq('id', m.id);
+    setTeam((prev) => prev.map((x) => (x.id === m.id ? { ...x, is_active: !m.is_active } : x)));
+  };
+
+  const deleteTeamMember = async (id: string) => {
+    await supabase.from('team_members').delete().eq('id', id);
+    setTeam((prev) => prev.filter((x) => x.id !== id));
+  };
+
+  const togglePartnerActive = async (p: Partner) => {
+    await supabase.from('partners').update({ is_active: !p.is_active }).eq('id', p.id);
+    setPartners((prev) => prev.map((x) => (x.id === p.id ? { ...x, is_active: !p.is_active } : x)));
+  };
+
+  const deletePartner = async (id: string) => {
+    await supabase.from('partners').delete().eq('id', id);
+    setPartners((prev) => prev.filter((x) => x.id !== id));
   };
 
   return (
@@ -637,13 +703,51 @@ export function AdminDashboard() {
                         }}
                       />
                     </label>
-                    <span className="text-slate-500">{storyPhotos.length} photo(s) attached</span>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 hover:bg-slate-50">
+                      <Upload className="w-3.5 h-3.5" />
+                      {uploadingVideo ? 'Uploading Video...' : 'Upload Video (<50MB)'}
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm,video/quicktime"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 50 * 1024 * 1024) {
+                            setFeedback('Video file must be under 50 MB.');
+                            return;
+                          }
+                          setUploadingVideo(true);
+                          const url = await uploadMedia(file, 'stories/videos');
+                          setUploadingVideo(false);
+                          if (url) setStoryVideoUrl(url);
+                        }}
+                      />
+                    </label>
+                    <span className="text-slate-500">{storyPhotos.length} photo(s)</span>
                   </div>
+                  {storyPhotos.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {storyPhotos.map((url, idx) => (
+                        <div key={url} className="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200">
+                          <img src={url} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => setStoryPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                            className="absolute top-0.5 right-0.5 bg-black/60 text-white rounded-full w-4 h-4 text-[10px] leading-none"
+                            aria-label="Remove photo"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <input
                     type="url"
                     value={storyVideoUrl}
                     onChange={(e) => setStoryVideoUrl(e.target.value)}
-                    placeholder="Optional Video URL"
+                    placeholder="Optional Video URL (or upload <50MB above)"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                   <label className="flex items-center gap-2 text-xs text-slate-700">
@@ -698,136 +802,201 @@ export function AdminDashboard() {
               </div>
 
               <div className="grid gap-6 md:grid-cols-2">
-                <form
-                  onSubmit={handleCreateTeam}
-                  className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3"
-                >
-                  <h2 className="font-bold text-slate-900">Add Team Member ({team.length})</h2>
-                  <input
-                    type="text"
-                    required
-                    value={teamName}
-                    onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="Full Name"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={teamRole}
-                    onChange={(e) => setTeamRole(e.target.value)}
-                    placeholder="Role Title"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <textarea
-                    rows={2}
-                    required
-                    value={teamBio}
-                    onChange={(e) => setTeamBio(e.target.value)}
-                    placeholder="Short bio..."
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-xs hover:bg-slate-50">
-                    <Upload className="w-3.5 h-3.5" />
-                    {teamPhoto ? 'Photo Uploaded' : 'Upload Photo'}
+                <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4">
+                  <form onSubmit={handleCreateTeam} className="space-y-3">
+                    <h2 className="font-bold text-slate-900">Add Team Member ({team.length})</h2>
                     <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (f) {
-                          const url = await uploadMedia(f, 'team');
-                          if (url) setTeamPhoto(url);
-                        }
-                      }}
+                      type="text"
+                      required
+                      value={teamName}
+                      onChange={(e) => setTeamName(e.target.value)}
+                      placeholder="Full Name"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                     />
-                  </label>
-                  <div>
-                    <button
-                      type="submit"
-                      className="rounded-xl bg-slate-900 text-white px-4 py-2 text-xs font-semibold hover:bg-slate-800"
-                    >
-                      Save Team Member
-                    </button>
-                  </div>
-                </form>
+                    <input
+                      type="text"
+                      required
+                      value={teamRole}
+                      onChange={(e) => setTeamRole(e.target.value)}
+                      placeholder="Role Title"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <textarea
+                      rows={2}
+                      required
+                      value={teamBio}
+                      onChange={(e) => setTeamBio(e.target.value)}
+                      placeholder="Short bio..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-xs hover:bg-slate-50">
+                      <Upload className="w-3.5 h-3.5" />
+                      {teamPhoto ? 'Photo Uploaded' : 'Upload Photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            const url = await uploadMedia(f, 'team');
+                            if (url) setTeamPhoto(url);
+                          }
+                        }}
+                      />
+                    </label>
+                    <div>
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-slate-900 text-white px-4 py-2 text-xs font-semibold hover:bg-slate-800"
+                      >
+                        Save Team Member
+                      </button>
+                    </div>
+                  </form>
 
-                <form
-                  onSubmit={handleCreatePartner}
-                  className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3"
-                >
-                  <h2 className="font-bold text-slate-900">Add Partner / Supporter ({partners.length})</h2>
-                  <input
-                    type="text"
-                    required
-                    value={partnerName}
-                    onChange={(e) => setPartnerName(e.target.value)}
-                    placeholder="Organization Name"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={partnerCat}
-                      onChange={(e) => setPartnerCat(e.target.value as PartnerCategory)}
-                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                    >
-                      <option value="ngo">NGO / Humanitarian</option>
-                      <option value="community">Community Org</option>
-                      <option value="ministry">Ministry / District</option>
-                      <option value="supporter">Supporter / Sponsor</option>
-                    </select>
-                    <select
-                      value={partnerDistrict}
-                      onChange={(e) => setPartnerDistrict(e.target.value)}
-                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                    >
-                      {districts.map((d) => (
-                        <option key={d.code} value={d.code}>
-                          {d.name}
-                        </option>
+                  {team.length > 0 && (
+                    <div className="border-t border-slate-100 pt-3 space-y-2 max-h-56 overflow-y-auto">
+                      {team.map((m) => (
+                        <div key={m.id} className="flex items-center justify-between gap-2 text-xs border border-slate-100 rounded-lg p-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {m.photo_url && (
+                              <img src={m.photo_url} alt={m.full_name} className="w-8 h-8 rounded-full object-cover shrink-0" />
+                            )}
+                            <div className="truncate">
+                              <p className="font-semibold text-slate-900 truncate">{m.full_name}</p>
+                              <p className="text-[11px] text-slate-500 truncate">{m.role_title}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleTeamActive(m)}
+                              className={`px-2 py-0.5 rounded text-[11px] ${
+                                m.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {m.is_active ? 'Active' : 'Hidden'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteTeamMember(m.id)}
+                              className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       ))}
-                    </select>
-                  </div>
-                  <input
-                    type="url"
-                    value={partnerWeb}
-                    onChange={(e) => setPartnerWeb(e.target.value)}
-                    placeholder="Website URL (Optional)"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <textarea
-                    rows={2}
-                    value={partnerDesc}
-                    onChange={(e) => setPartnerDesc(e.target.value)}
-                    placeholder="Description..."
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                  />
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-xs hover:bg-slate-50">
-                    <Upload className="w-3.5 h-3.5" />
-                    {partnerLogo ? 'Logo Uploaded' : 'Upload Logo'}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4">
+                  <form onSubmit={handleCreatePartner} className="space-y-3">
+                    <h2 className="font-bold text-slate-900">Add Partner / Supporter ({partners.length})</h2>
                     <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (f) {
-                          const url = await uploadMedia(f, 'partners');
-                          if (url) setPartnerLogo(url);
-                        }
-                      }}
+                      type="text"
+                      required
+                      value={partnerName}
+                      onChange={(e) => setPartnerName(e.target.value)}
+                      placeholder="Organization Name"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                     />
-                  </label>
-                  <div>
-                    <button
-                      type="submit"
-                      className="rounded-xl bg-slate-900 text-white px-4 py-2 text-xs font-semibold hover:bg-slate-800"
-                    >
-                      Save Partner
-                    </button>
-                  </div>
-                </form>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={partnerCat}
+                        onChange={(e) => setPartnerCat(e.target.value as PartnerCategory)}
+                        className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="ngo">NGO / Humanitarian</option>
+                        <option value="community">Community Org</option>
+                        <option value="ministry">Ministry / District</option>
+                        <option value="supporter">Supporter / Sponsor</option>
+                      </select>
+                      <select
+                        value={partnerDistrict}
+                        onChange={(e) => setPartnerDistrict(e.target.value)}
+                        className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        {districts.map((d) => (
+                          <option key={d.code} value={d.code}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <input
+                      type="url"
+                      value={partnerWeb}
+                      onChange={(e) => setPartnerWeb(e.target.value)}
+                      placeholder="Website URL (Optional)"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <textarea
+                      rows={2}
+                      value={partnerDesc}
+                      onChange={(e) => setPartnerDesc(e.target.value)}
+                      placeholder="Description..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-xs hover:bg-slate-50">
+                      <Upload className="w-3.5 h-3.5" />
+                      {partnerLogo ? 'Logo Uploaded' : 'Upload Logo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            const url = await uploadMedia(f, 'partners');
+                            if (url) setPartnerLogo(url);
+                          }
+                        }}
+                      />
+                    </label>
+                    <div>
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-slate-900 text-white px-4 py-2 text-xs font-semibold hover:bg-slate-800"
+                      >
+                        Save Partner
+                      </button>
+                    </div>
+                  </form>
+
+                  {partners.length > 0 && (
+                    <div className="border-t border-slate-100 pt-3 space-y-2 max-h-56 overflow-y-auto">
+                      {partners.map((p) => (
+                        <div key={p.id} className="flex items-center justify-between gap-2 text-xs border border-slate-100 rounded-lg p-2">
+                          <div className="truncate">
+                            <p className="font-semibold text-slate-900 truncate">{p.name}</p>
+                            <p className="text-[11px] text-slate-500 capitalize">{p.category}</p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => togglePartnerActive(p)}
+                              className={`px-2 py-0.5 rounded text-[11px] ${
+                                p.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {p.is_active ? 'Active' : 'Hidden'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deletePartner(p.id)}
+                              className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -924,8 +1093,69 @@ export function AdminDashboard() {
                 )}
               </div>
 
-              <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
-                <h2 className="font-bold text-slate-900">Uganda Districts Food-Security Priority</h2>
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4">
+                <h2 className="font-bold text-slate-900">Uganda Districts ({districts.length})</h2>
+
+                <form onSubmit={handleCreateDistrict} className="grid gap-2 sm:grid-cols-6 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <input
+                    type="text"
+                    required
+                    value={distCode}
+                    onChange={(e) => setDistCode(e.target.value)}
+                    placeholder="Code (e.g. LIR)"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={distName}
+                    onChange={(e) => setDistName(e.target.value)}
+                    placeholder="District Name"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <select
+                    value={distRegion}
+                    onChange={(e) => setDistRegion(e.target.value as 'Central' | 'Eastern' | 'Northern' | 'Western')}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  >
+                    <option value="Northern">Northern</option>
+                    <option value="Eastern">Eastern</option>
+                    <option value="Central">Central</option>
+                    <option value="Western">Western</option>
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={distSubRegion}
+                    onChange={(e) => setDistSubRegion(e.target.value)}
+                    placeholder="Sub-region (e.g. Lango)"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <select
+                    value={distStatus}
+                    onChange={(e) => setDistStatus(e.target.value as FoodSecurityStatus)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  >
+                    <option value="normal">Normal</option>
+                    <option value="stressed">Stressed</option>
+                    <option value="crisis">Crisis</option>
+                    <option value="emergency">Emergency</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-brand-700 text-white px-3 py-1.5 text-xs font-semibold hover:bg-brand-800"
+                  >
+                    Add District
+                  </button>
+                  <input
+                    type="text"
+                    value={distNotes}
+                    onChange={(e) => setDistNotes(e.target.value)}
+                    placeholder="Priority relief notes (optional)"
+                    className="sm:col-span-6 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  />
+                </form>
+
                 <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
                   {districts.map((d) => (
                     <div
@@ -934,9 +1164,18 @@ export function AdminDashboard() {
                     >
                       <div>
                         <p className="font-semibold text-xs text-slate-900">{d.name}</p>
-                        <p className="text-[11px] text-slate-500">{d.sub_region}</p>
-                        <div className="mt-1">
+                        <p className="text-[11px] text-slate-500">{d.sub_region} ({d.code})</p>
+                        <div className="mt-1 flex items-center gap-1.5">
                           <FoodSecurityBadge status={d.food_security_status} />
+                          <button
+                            type="button"
+                            onClick={() => toggleDistrictActive(d)}
+                            className={`text-[10px] px-1.5 py-0.5 rounded ${
+                              d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {d.is_active ? 'Active' : 'Hidden'}
+                          </button>
                         </div>
                       </div>
                       <select
