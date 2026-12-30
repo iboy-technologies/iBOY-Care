@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Accessibility, ArrowRight, Baby, HandHeart, MapPin, ShieldCheck, Utensils } from 'lucide-react';
+import {
+  Accessibility,
+  ArrowRight,
+  Baby,
+  HandHeart,
+  MapPin,
+  Pause,
+  Play,
+  ShieldCheck,
+  Utensils,
+} from 'lucide-react';
 import type { DonationCause } from '../types/database';
 
 interface Chapter {
@@ -34,7 +44,7 @@ const CHAPTERS: Chapter[] = [
     impactDetail: '$25 feeds a household of 5 for two weeks',
     suggestedAmount: 25,
     cause: 'hunger_relief',
-    gradient: 'from-amber-900 via-amber-800 to-brand-900',
+    gradient: 'from-amber-950 via-amber-900 to-brand-900',
     icon: Utensils,
   },
   {
@@ -51,7 +61,7 @@ const CHAPTERS: Chapter[] = [
     impactDetail: '$35 covers a child’s school kit & meals for a term',
     suggestedAmount: 35,
     cause: 'child_support',
-    gradient: 'from-brand-900 via-brand-800 to-emerald-800',
+    gradient: 'from-brand-950 via-brand-800 to-emerald-800',
     icon: Baby,
   },
   {
@@ -68,7 +78,7 @@ const CHAPTERS: Chapter[] = [
     impactDetail: '$100 funds a custom-fitted wheelchair & follow-up',
     suggestedAmount: 100,
     cause: 'disability_aid',
-    gradient: 'from-sky-900 via-brand-900 to-brand-800',
+    gradient: 'from-sky-950 via-brand-900 to-brand-800',
     icon: Accessibility,
   },
   {
@@ -85,7 +95,7 @@ const CHAPTERS: Chapter[] = [
     impactDetail: '$50 supports rapid emergency dispatch & logistics',
     suggestedAmount: 50,
     cause: 'general_relief',
-    gradient: 'from-slate-900 via-brand-900 to-accent-700',
+    gradient: 'from-slate-950 via-brand-900 to-amber-800',
     icon: ShieldCheck,
   },
 ];
@@ -96,8 +106,13 @@ interface ScrollytellingSectionProps {
 
 export function ScrollytellingSection({ onSelectDonation }: ScrollytellingSectionProps) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [isAutoPlaying, setIsAutoPlaying] = useState(false);
+  const [progress, setProgress] = useState(0); // 0 to 1 across entire journey
+  const sectionRef = useRef<HTMLElement | null>(null);
   const stepRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const rafRef = useRef<number | null>(null);
 
+  // IntersectionObserver for chapter highlight
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -120,21 +135,63 @@ export function ScrollytellingSection({ onSelectDonation }: ScrollytellingSectio
     return () => observer.disconnect();
   }, []);
 
+  // Scroll-scrub progress (0..1) or smooth autoplay loop
+  useEffect(() => {
+    if (isAutoPlaying) {
+      const timer = window.setInterval(() => {
+        setProgress((prev) => {
+          const next = prev >= 1 ? 0 : prev + 0.004;
+          const idx = Math.min(CHAPTERS.length - 1, Math.floor(next * CHAPTERS.length));
+          setActiveIndex(idx);
+          return next;
+        });
+      }, 40);
+      return () => window.clearInterval(timer);
+    }
+
+    const handleScroll = () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => {
+        const container = sectionRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const totalTravel = Math.max(1, rect.height - window.innerHeight * 0.55);
+        const traveled = Math.min(totalTravel, Math.max(0, window.innerHeight * 0.35 - rect.top));
+        setProgress(traveled / totalTravel);
+      });
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [isAutoPlaying]);
+
   const active = CHAPTERS[activeIndex] || CHAPTERS[0];
   const ActiveIcon = active.icon;
 
+  // Derived animation parameters from scroll/autoplay progress (0..1)
+  const sunX = 18 + progress * 64; // sunrise arc across Uganda hills
+  const sunY = 58 - Math.sin(progress * Math.PI) * 38;
+  const convoyX = 8 + progress * 76; // relief vehicle moving across the path
+  const pathDashOffset = Math.max(0, 260 - progress * 260);
+  const scrollPct = Math.round(progress * 100);
+
   return (
-    <section id="scrollytelling" className="space-y-6">
+    <section ref={sectionRef} id="scrollytelling" className="space-y-6">
       <div className="space-y-1.5">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 uppercase tracking-wide">
           <HandHeart className="w-4 h-4" />
-          The Journey of Your Gift
+          Humanitarian Story in Motion
         </span>
         <h2 className="text-2xl md:text-3xl font-bold text-slate-900">
-          Scroll to See How Your Support Transforms Lives in Uganda
+          Scroll to Follow the Journey of Relief Across Uganda
         </h2>
         <p className="text-xs md:text-sm text-slate-600 max-w-2xl">
-          Follow four real-world relief corridors from Karamoja to Kasese—and fund any chapter directly in one click.
+          Watch the relief route unfold as you scroll through each chapter—or press Play Story to watch it animate
+          automatically.
         </p>
       </div>
 
@@ -151,7 +208,10 @@ export function ScrollytellingSection({ onSelectDonation }: ScrollytellingSectio
                   stepRefs.current[idx] = el;
                 }}
                 data-step-index={idx}
-                onClick={() => setActiveIndex(idx)}
+                onClick={() => {
+                  setActiveIndex(idx);
+                  setProgress((idx + 0.15) / CHAPTERS.length);
+                }}
                 className={`cursor-pointer rounded-2xl border p-6 transition-all duration-500 ${
                   isActive
                     ? 'bg-white border-brand-500 shadow-lg scale-[1.01]'
@@ -190,54 +250,157 @@ export function ScrollytellingSection({ onSelectDonation }: ScrollytellingSectio
           })}
         </div>
 
-        {/* Right: Sticky animated visual stage */}
+        {/* Right: Sticky scroll-scrubbed animated SVG scene */}
         <div className="md:col-span-6 md:sticky md:top-32">
           <div
-            className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${active.gradient} text-white p-7 md:p-9 shadow-xl transition-all duration-700 min-h-[380px] flex flex-col justify-between`}
+            className={`relative overflow-hidden rounded-3xl bg-gradient-to-br ${active.gradient} text-white shadow-2xl min-h-[430px] flex flex-col justify-between border border-white/10 transition-colors duration-700`}
           >
-            {/* Subtle animated decorative rings */}
-            <div className="absolute -right-12 -top-12 w-52 h-52 rounded-full bg-white/10 blur-2xl animate-float-slow pointer-events-none" />
-            <div className="absolute -left-10 -bottom-10 w-44 h-44 rounded-full bg-accent-500/20 blur-2xl pointer-events-none" />
+            {/* Scroll-scrubbed animated Uganda landscape & relief route SVG */}
+            <svg
+              viewBox="0 0 400 220"
+              preserveAspectRatio="xMidYMid slice"
+              className="absolute inset-0 w-full h-full opacity-55 pointer-events-none"
+            >
+              <defs>
+                <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.9" />
+                  <stop offset="60%" stopColor="#f59e0b" stopOpacity="0.25" />
+                  <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+                </radialGradient>
+              </defs>
 
-            <div className="relative z-10 flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold">
-                <ActiveIcon className="w-4 h-4" />
+              {/* Moving sun arc */}
+              <circle cx={sunX * 4} cy={sunY * 2.2} r="44" fill="url(#sunGlow)" />
+              <circle cx={sunX * 4} cy={sunY * 2.2} r="13" fill="#fde68a" opacity="0.9" />
+
+              {/* Rolling Ugandan hills */}
+              <path
+                d="M0,165 Q90,120 190,152 T400,145 L400,220 L0,220 Z"
+                fill="#064e3b"
+                opacity="0.55"
+              />
+              <path
+                d="M0,185 Q120,148 240,178 T400,168 L400,220 L0,220 Z"
+                fill="#022c22"
+                opacity="0.8"
+              />
+
+              {/* Animated relief route path */}
+              <path
+                d="M 28 192 Q 115 155 200 175 T 372 162"
+                fill="none"
+                stroke="#fcd34d"
+                strokeWidth="2.5"
+                strokeDasharray="260"
+                strokeDashoffset={pathDashOffset}
+                strokeLinecap="round"
+              />
+
+              {/* District milestone nodes */}
+              {[28, 145, 260, 372].map((cx, i) => {
+                const reached = i <= activeIndex;
+                const cy = i === 0 ? 192 : i === 1 ? 166 : i === 2 ? 173 : 162;
+                return (
+                  <g key={cx}>
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={reached ? 6 : 4}
+                      fill={reached ? '#fbbf24' : '#ffffff44'}
+                    />
+                    {reached && (
+                      <circle cx={cx} cy={cy} r="11" fill="none" stroke="#fbbf24" strokeOpacity="0.45" />
+                    )}
+                  </g>
+                );
+              })}
+
+              {/* Moving relief marker along horizon */}
+              <circle
+                cx={convoyX * 4}
+                cy={172 - Math.sin(progress * Math.PI) * 8}
+                r="5.5"
+                fill="#ffffff"
+              />
+            </svg>
+
+            <div className="relative z-10 p-6 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 rounded-full bg-black/40 backdrop-blur px-3 py-1 text-xs font-semibold border border-white/15">
+                <ActiveIcon className="w-4 h-4 text-accent-400" />
                 {active.badge}
               </span>
-              <div className="flex items-center gap-1.5">
-                {CHAPTERS.map((c, idx) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setActiveIndex(idx)}
-                    aria-label={`Jump to chapter ${idx + 1}`}
-                    className={`h-1.5 rounded-full transition-all duration-300 ${
-                      idx === activeIndex ? 'w-6 bg-white' : 'w-2 bg-white/40 hover:bg-white/70'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
 
-            <div className="relative z-10 my-8 space-y-2 animate-fade-up" key={active.id}>
-              <p className="text-4xl md:text-5xl font-extrabold tracking-tight">{active.statValue}</p>
-              <p className="text-sm font-medium text-emerald-100">{active.statLabel}</p>
-              <p className="text-xs text-white/80 pt-2 leading-relaxed max-w-md">{active.impactDetail}</p>
-            </div>
-
-            <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/15">
-              <div className="text-xs text-white/80">
-                <span className="block font-semibold text-white">{active.district}</span>
-                <span>Verified local delivery</span>
-              </div>
               <button
                 type="button"
-                onClick={() => onSelectDonation(active.cause, active.suggestedAmount, active.districtCode)}
-                className="inline-flex items-center gap-2 rounded-xl bg-white text-brand-900 px-4 py-2.5 text-xs font-bold hover:bg-amber-50 transition shadow"
+                onClick={() => setIsAutoPlaying((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur px-3 py-1 text-[11px] font-semibold transition border border-white/20"
               >
-                <HandHeart className="w-4 h-4" />
-                Give \${active.suggestedAmount} Now
+                {isAutoPlaying ? (
+                  <>
+                    <Pause className="w-3 h-3" />
+                    Scroll-Sync
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3 h-3" />
+                    Play Story
+                  </>
+                )}
               </button>
+            </div>
+
+            <div className="relative z-10 p-6 md:p-8 space-y-4">
+              <div className="space-y-1 animate-fade-up" key={active.id}>
+                <p className="text-4xl md:text-5xl font-extrabold tracking-tight text-white drop-shadow">
+                  {active.statValue}
+                </p>
+                <p className="text-sm font-semibold text-emerald-200">{active.statLabel}</p>
+                <p className="text-xs text-white/90 leading-relaxed max-w-md pt-1">{active.impactDetail}</p>
+              </div>
+
+              {/* Progress scrub bar */}
+              <div className="space-y-1.5">
+                <div className="h-1 w-full rounded-full bg-white/20 overflow-hidden">
+                  <div
+                    className="h-full bg-accent-400 transition-all duration-100"
+                    style={{ width: `${scrollPct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-white/75">
+                  <span>{isAutoPlaying ? 'Auto-playing relief journey' : 'Scroll to scrub relief journey'}</span>
+                  <div className="flex items-center gap-1.5">
+                    {CHAPTERS.map((c, idx) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveIndex(idx);
+                          setProgress((idx + 0.15) / CHAPTERS.length);
+                        }}
+                        aria-label={`Jump to chapter ${idx + 1}`}
+                        className={`h-1.5 rounded-full transition-all ${
+                          idx === activeIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/75'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/15">
+                <div className="text-xs text-white/90">
+                  <span className="block font-semibold text-white">{active.district}</span>
+                  <span>Verified local delivery</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectDonation(active.cause, active.suggestedAmount, active.districtCode)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white text-brand-900 px-4 py-2.5 text-xs font-bold hover:bg-amber-50 transition shadow-lg"
+                >
+                  <HandHeart className="w-4 h-4" />
+                  Give \${active.suggestedAmount} Now
+                </button>
+              </div>
             </div>
           </div>
         </div>
